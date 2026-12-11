@@ -640,7 +640,17 @@ bool DeskflowClient::handleMessage(const std::string& key)
             return false;
         }
         syncModifiers(static_cast<uint32_t>(mask));
-        uint32_t k = static_cast<uint32_t>(id);
+        // keysym 是 uint32(功能键区 >0xFF00, int16 读取会变负数);
+        // 先按位还原, 防止状态表 key 错乱导致 DKUP 匹配不上(卡按下→自动连打)
+        uint32_t k = static_cast<uint32_t>(static_cast<int32_t>(id) & 0xFFFF);
+        uint32_t btn = static_cast<uint32_t>(static_cast<int32_t>(button) & 0xFFFF);
+        // 与 DKDL 一致: button->keysym 精确记录 + FIFO 兜底
+        if (k != 0 && btn != 0) {
+            m_buttonToKeysym[btn] = k;
+        } else if (k != 0) {
+            m_pressedQueue.push_back(k);
+        }
+        DF_LOGI("DKDN received: id=0x%{public}x btn=0x%{public}x recorded", k, btn);
         if (!m_keyStates[k]) {
             injectKeyEvent(k, true);
             m_keyStates[k] = true;
@@ -652,9 +662,27 @@ bool DeskflowClient::handleMessage(const std::string& key)
         if (!ProtoUtil::readf(m_stream, kMsgDKeyUp + 4, &id, &mask, &button)) {
             return false;
         }
+        DF_LOGI("DKUP received: id=0x%{public}x button=0x%{public}x",
+            static_cast<uint32_t>(id) & 0xFFFF, static_cast<uint32_t>(button) & 0xFFFF);
         syncModifiers(static_cast<uint32_t>(mask));
-        uint32_t k = static_cast<uint32_t>(id);
-        if (m_keyStates[k]) {
+        uint32_t k = static_cast<uint32_t>(static_cast<int32_t>(id) & 0xFFFF);
+        // KeyID 恒为 0(协议语义): 用 DKDL 时记录的 button→keysym 精确反查。
+        // button 与按下时严格相等(实测), 比 FIFO 队列可靠(队列在屏幕切换时会错位)
+        uint32_t btn = static_cast<uint32_t>(static_cast<int32_t>(button) & 0xFFFF);
+        if (btn != 0) {
+            auto it = m_buttonToKeysym.find(btn);
+            if (it != m_buttonToKeysym.end()) {
+                k = it->second;
+                m_buttonToKeysym.erase(it);
+            }
+        }
+        // 兜底: button 查不到(跨连接残留等)时退回 FIFO 队列
+        if (k == 0 && !m_pressedQueue.empty()) {
+            k = m_pressedQueue.front();
+            m_pressedQueue.erase(m_pressedQueue.begin());
+        }
+        DF_LOGI("DKUP resolving keysym=0x%{public}x, injecting UP", k);
+        if (k != 0) {
             injectKeyEvent(k, false);
             m_keyStates[k] = false;
         }
@@ -663,13 +691,19 @@ bool DeskflowClient::handleMessage(const std::string& key)
     if (key == "DKRP") {
         int16_t id = 0, mask = 0, count = 0, button = 0;
         std::string lang;
-        if (!ProtoUtil::readf(m_stream, kMsgDKeyRepeat + 4, &id, &mask, &count, &button, &lang)) {
+        // DKRP 的 lang 字段是变长尾巴, readf 的 %s 按 4 字节长度前缀解析会错位,
+        // 一旦错位后续所有消息(含 DKUP)全部解析成垃圾 → 键永不释放 → 系统连打。
+        // 修法: 只解析三个 int16, 剩余字节全部吞掉(帧内丢弃), 流指针永不错位。
+        if (!ProtoUtil::readf(m_stream, kMsgDKeyRepeatShort + 4, &id, &mask, &count)) {
             return false;
         }
+        // 丢弃帧内剩余字节(lang 等), 保证下一条消息从正确位置开始
+        m_stream.drainFrameRemainder();
         syncModifiers(static_cast<uint32_t>(mask));
-        uint32_t k = static_cast<uint32_t>(id);
+        uint32_t k = static_cast<uint32_t>(static_cast<int32_t>(id) & 0xFFFF);
+        // repeat 只是"键还按着"的信号, 鸿蒙系统自带自动重复——
+        // 客户端不注入(注入会叠一层系统重复→双倍连打), 只保证状态表正确
         if (!m_keyStates[k]) {
-            injectKeyEvent(k, true);
             m_keyStates[k] = true;
         }
         return true;
@@ -677,11 +711,20 @@ bool DeskflowClient::handleMessage(const std::string& key)
     if (key == "DKDL") {
         int16_t id = 0, mask = 0, button = 0;
         std::string lang;
-        if (!ProtoUtil::readf(m_stream, kMsgDKeyDownLang + 4, &id, &mask, &button, &lang)) {
+        // 同 DKRP: lang 是变长尾巴, %s 会错位, 只解析 int16 后丢弃剩余
+        if (!ProtoUtil::readf(m_stream, kMsgDKeyDown + 4, &id, &mask, &button)) {
             return false;
         }
+        m_stream.drainFrameRemainder();
         syncModifiers(static_cast<uint32_t>(mask));
-        uint32_t k = static_cast<uint32_t>(id);
+        uint32_t k = static_cast<uint32_t>(static_cast<int32_t>(id) & 0xFFFF);
+        uint32_t btn = static_cast<uint32_t>(static_cast<int32_t>(button) & 0xFFFF);
+        // 实测日志: DKDL.button 与 DKUP.button 严格相等(Mac 物理键码+1),
+        // 用 button->keysym 精确配对; FIFO 队列在屏幕切换/修饰键场景会错位
+        if (k != 0 && btn != 0) {
+            m_buttonToKeysym[btn] = k;
+        }
+        DF_LOGI("DKDL received: id=0x%{public}x btn=0x%{public}x recorded", k, btn);
         if (!m_keyStates[k]) {
             injectKeyEvent(k, true);
             m_keyStates[k] = true;

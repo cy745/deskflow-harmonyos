@@ -40,6 +40,11 @@ public:
     // Bytes still waiting in the internal read buffer (for diagnostics).
     size_t bufferRemaining() const { return m_buffer.size() - m_bufferPos; }
 
+    // Discard the rest of the current frame's buffered bytes (unknown-length
+    // tails like DKRP's lang field). Keeps the stream aligned for the next
+    // message — a mis-parsed %s would otherwise shift every following byte.
+    void drainFrameRemainder() { m_bufferPos = m_buffer.size(); }
+
     void close();
 
     bool isConnected() const { return m_fd >= 0; }
