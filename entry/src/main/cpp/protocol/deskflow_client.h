@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <vector>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -153,6 +154,12 @@ private:
     static std::string unmarshalText(const std::string& container);  // 返回 format 0(Text) 的负载
     // 按键状态：keysym -> 是否按下（用于修饰键同步与按键去重）
     std::map<uint32_t, bool> m_keyStates;
+    // 协议 KeyButton(物理键码) -> keysym：DKDL 时记录，DKUP 时精确反查。
+    // 实测 DKDL.button == DKUP.button(Mac 物理键码+1)，按键配对靠它;
+    // FIFO 队列(m_pressedQueue)仅作 button 缺失时的兜底
+    std::map<uint32_t, uint32_t> m_buttonToKeysym;
+    // 按下队列：兜底用的 FIFO(见 m_buttonToKeysym 注释)
+    std::vector<uint32_t> m_pressedQueue;
     // 鼠标按钮按下状态：protocol ButtonID -> 是否按下
     // MOVE 注入必须携带当前按下的按钮（真实事件流如此，devecocli 抓包确认）
     std::map<int32_t, bool> m_mouseButtonsDown;

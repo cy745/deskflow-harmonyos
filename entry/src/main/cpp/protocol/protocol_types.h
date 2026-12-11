@@ -46,6 +46,7 @@ constexpr const char* kMsgDKeyDownLang  = "DKDL%2i%2i%2i%s";
 constexpr const char* kMsgDKeyDown      = "DKDN%2i%2i%2i";   // id, mask, button
 constexpr const char* kMsgDKeyDown1_0   = "DKDN%2i%2i";
 constexpr const char* kMsgDKeyRepeat    = "DKRP%2i%2i%2i%2i%s"; // id, mask, count, button, lang
+constexpr const char* kMsgDKeyRepeatShort = "DKRP%2i%2i%2i";     // id, mask, count (lang tail drained)
 constexpr const char* kMsgDKeyUp        = "DKUP%2i%2i%2i";   // id, mask, button
 constexpr const char* kMsgDKeyUp1_0     = "DKUP%2i%2i";
 constexpr const char* kMsgDMouseDown    = "DMDN%1i";

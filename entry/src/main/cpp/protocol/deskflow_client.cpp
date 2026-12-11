@@ -83,8 +83,29 @@ int32_t keysymToKeycode(uint32_t keysym)
         case '`':       return KEYCODE_GRAVE;            // 2056
         case '@':       return KEYCODE_AT;               // 2065
         case '+':       return KEYCODE_PLUS;             // 2066
-        case 0x002a:    return KEYCODE_STAR;             // '*' (=2010)
-        case 0x0023:    return KEYCODE_POUND;            // '#' (=2011)
+        // ---- Shift 组合符号: 服务端发"结果字符"的 keysym(协议如此),
+        // 鸿蒙注入需要基础物理键(Shift 已由 mask/syncModifiers 注入)。
+        // US 布局: ~=Shift+` !=Shift+1 @=Shift+2 #=Shift+3 $=Shift+4
+        // %=Shift+5 ^=Shift+6 &=Shift+7 *=Shift+8 (=Shift+9 )=Shift+0
+        case '~':       return KEYCODE_GRAVE;            // 2056
+        case '!':       return KEYCODE_1;                // 2001
+        case '#':       return KEYCODE_3;                // 2003
+        case '$':       return KEYCODE_4;                // 2004
+        case '%':       return KEYCODE_5;                // 2005
+        case '^':       return KEYCODE_6;                // 2006
+        case '&':       return KEYCODE_7;                // 2007
+        case '*':       return KEYCODE_8;                // 2008
+        case '(':       return KEYCODE_9;                // 2009
+        case ')':       return KEYCODE_0;                // 2000
+        case '_':       return KEYCODE_MINUS;            // Shift+-  → 2057
+        case '{':       return KEYCODE_LEFT_BRACKET;     // Shift+[  → 2059
+        case '}':       return KEYCODE_RIGHT_BRACKET;    // Shift+]  → 2060
+        case '|':       return KEYCODE_BACKSLASH;        // Shift+\  → 2061
+        case ':':       return KEYCODE_SEMICOLON;        // Shift+;  → 2062
+        case '"':       return KEYCODE_APOSTROPHE;       // Shift+'  → 2063
+        case '?':       return KEYCODE_SLASH;            // Shift+/  → 2064
+        case '<':       return KEYCODE_COMMA;            // Shift+,  → 2043
+        case '>':       return KEYCODE_PERIOD;           // Shift+.  → 2044
     }
 
     // 光标/编辑键
@@ -567,9 +588,9 @@ bool DeskflowClient::handleMessage(const std::string& key)
     if (key == "COUT") {
         m_active = false;
         // 离开屏幕：清空按钮按下状态（防止粘滞按键/按钮）
-        for (auto& [buttonId, down] : m_mouseButtonsDown) {
-            if (down) {
-                injectMouseButton(buttonId, false);
+        for (auto& entry : m_mouseButtonsDown) {
+            if (entry.second) {
+                injectMouseButton(entry.first, false);
             }
         }
         m_mouseButtonsDown.clear();
@@ -640,7 +661,17 @@ bool DeskflowClient::handleMessage(const std::string& key)
             return false;
         }
         syncModifiers(static_cast<uint32_t>(mask));
-        uint32_t k = static_cast<uint32_t>(id);
+        // keysym 是 uint32(功能键区 >0xFF00, int16 读取会变负数);
+        // 先按位还原, 防止状态表 key 错乱导致 DKUP 匹配不上(卡按下→自动连打)
+        uint32_t k = static_cast<uint32_t>(static_cast<int32_t>(id) & 0xFFFF);
+        uint32_t btn = static_cast<uint32_t>(static_cast<int32_t>(button) & 0xFFFF);
+        // 与 DKDL 一致: button->keysym 精确记录 + FIFO 兜底
+        if (k != 0 && btn != 0) {
+            m_buttonToKeysym[btn] = k;
+        } else if (k != 0) {
+            m_pressedQueue.push_back(k);
+        }
+        DF_LOGI("DKDN received: id=0x%{public}x btn=0x%{public}x recorded", k, btn);
         if (!m_keyStates[k]) {
             injectKeyEvent(k, true);
             m_keyStates[k] = true;
@@ -652,9 +683,27 @@ bool DeskflowClient::handleMessage(const std::string& key)
         if (!ProtoUtil::readf(m_stream, kMsgDKeyUp + 4, &id, &mask, &button)) {
             return false;
         }
+        DF_LOGI("DKUP received: id=0x%{public}x button=0x%{public}x",
+            static_cast<uint32_t>(id) & 0xFFFF, static_cast<uint32_t>(button) & 0xFFFF);
         syncModifiers(static_cast<uint32_t>(mask));
-        uint32_t k = static_cast<uint32_t>(id);
-        if (m_keyStates[k]) {
+        uint32_t k = static_cast<uint32_t>(static_cast<int32_t>(id) & 0xFFFF);
+        // KeyID 恒为 0(协议语义): 用 DKDL 时记录的 button→keysym 精确反查。
+        // button 与按下时严格相等(实测), 比 FIFO 队列可靠(队列在屏幕切换时会错位)
+        uint32_t btn = static_cast<uint32_t>(static_cast<int32_t>(button) & 0xFFFF);
+        if (btn != 0) {
+            auto it = m_buttonToKeysym.find(btn);
+            if (it != m_buttonToKeysym.end()) {
+                k = it->second;
+                m_buttonToKeysym.erase(it);
+            }
+        }
+        // 兜底: button 查不到(跨连接残留等)时退回 FIFO 队列
+        if (k == 0 && !m_pressedQueue.empty()) {
+            k = m_pressedQueue.front();
+            m_pressedQueue.erase(m_pressedQueue.begin());
+        }
+        DF_LOGI("DKUP resolving keysym=0x%{public}x, injecting UP", k);
+        if (k != 0) {
             injectKeyEvent(k, false);
             m_keyStates[k] = false;
         }
@@ -663,13 +712,19 @@ bool DeskflowClient::handleMessage(const std::string& key)
     if (key == "DKRP") {
         int16_t id = 0, mask = 0, count = 0, button = 0;
         std::string lang;
-        if (!ProtoUtil::readf(m_stream, kMsgDKeyRepeat + 4, &id, &mask, &count, &button, &lang)) {
+        // DKRP 的 lang 字段是变长尾巴, readf 的 %s 按 4 字节长度前缀解析会错位,
+        // 一旦错位后续所有消息(含 DKUP)全部解析成垃圾 → 键永不释放 → 系统连打。
+        // 修法: 只解析三个 int16, 剩余字节全部吞掉(帧内丢弃), 流指针永不错位。
+        if (!ProtoUtil::readf(m_stream, kMsgDKeyRepeatShort + 4, &id, &mask, &count)) {
             return false;
         }
+        // 丢弃帧内剩余字节(lang 等), 保证下一条消息从正确位置开始
+        m_stream.drainFrameRemainder();
         syncModifiers(static_cast<uint32_t>(mask));
-        uint32_t k = static_cast<uint32_t>(id);
+        uint32_t k = static_cast<uint32_t>(static_cast<int32_t>(id) & 0xFFFF);
+        // repeat 只是"键还按着"的信号, 鸿蒙系统自带自动重复——
+        // 客户端不注入(注入会叠一层系统重复→双倍连打), 只保证状态表正确
         if (!m_keyStates[k]) {
-            injectKeyEvent(k, true);
             m_keyStates[k] = true;
         }
         return true;
@@ -677,11 +732,20 @@ bool DeskflowClient::handleMessage(const std::string& key)
     if (key == "DKDL") {
         int16_t id = 0, mask = 0, button = 0;
         std::string lang;
-        if (!ProtoUtil::readf(m_stream, kMsgDKeyDownLang + 4, &id, &mask, &button, &lang)) {
+        // 同 DKRP: lang 是变长尾巴, %s 会错位, 只解析 int16 后丢弃剩余
+        if (!ProtoUtil::readf(m_stream, kMsgDKeyDown + 4, &id, &mask, &button)) {
             return false;
         }
+        m_stream.drainFrameRemainder();
         syncModifiers(static_cast<uint32_t>(mask));
-        uint32_t k = static_cast<uint32_t>(id);
+        uint32_t k = static_cast<uint32_t>(static_cast<int32_t>(id) & 0xFFFF);
+        uint32_t btn = static_cast<uint32_t>(static_cast<int32_t>(button) & 0xFFFF);
+        // 实测日志: DKDL.button 与 DKUP.button 严格相等(Mac 物理键码+1),
+        // 用 button->keysym 精确配对; FIFO 队列在屏幕切换/修饰键场景会错位
+        if (k != 0 && btn != 0) {
+            m_buttonToKeysym[btn] = k;
+        }
+        DF_LOGI("DKDL received: id=0x%{public}x btn=0x%{public}x recorded", k, btn);
         if (!m_keyStates[k]) {
             injectKeyEvent(k, true);
             m_keyStates[k] = true;
@@ -913,9 +977,9 @@ bool DeskflowClient::injectMouseMove(int32_t x, int32_t y)
     OH_Input_SetMouseEventGlobalX(ev, x);
     OH_Input_SetMouseEventGlobalY(ev, y);
     // 拖动：MOVE 事件必须携带当前按下的按钮（真实事件流如此，devecocli 抓包确认）
-    for (auto& [buttonId, down] : m_mouseButtonsDown) {
-        if (down) {
-            int32_t harmony = buttonToHarmony(buttonId);
+    for (auto& entry : m_mouseButtonsDown) {
+        if (entry.second) {
+            int32_t harmony = buttonToHarmony(entry.first);
             if (harmony >= 0) {
                 OH_Input_SetMouseEventButton(ev, harmony);
                 break;

@@ -18,6 +18,7 @@
 #include <map>
 #include <mutex>
 #include <chrono>
+#include <cinttypes>
 #include <thread>
 #include <algorithm>
 #include "napi/native_api.h"
@@ -436,7 +437,7 @@ void OnMouseEventCallback(const Input_MouseEvent* mouseEvent)
     dispId = OH_Input_GetMouseEventDisplayId(mouseEvent);
     OH_LOG_Print(LOG_APP, LOG_INFO, DF_LOG_DOMAIN, "EventListen",
         "MOUSE action=%{public}d x=%{public}d y=%{public}d gx=%{public}d gy=%{public}d "
-        "button=%{public}d axisType=%{public}d axisValue=%{public}f t=%{public}lld winId=%{public}d disp=%{public}d",
+        "button=%{public}d axisType=%{public}d axisValue=%{public}f t=%{public}" PRId64 " winId=%{public}d disp=%{public}d",
         event.action, event.displayX, event.displayY, gx, gy, event.button, event.axisType,
         event.axisValue, event.actionTime, winId, dispId);
     std::ostringstream oss;
@@ -470,7 +471,7 @@ void OnTouchEventCallback(const Input_TouchEvent* touchEvent)
     double pressure = OH_Input_GetTouchEventPressure(touchEvent);
     OH_LOG_Print(LOG_APP, LOG_INFO, DF_LOG_DOMAIN, "EventListen",
         "TOUCH action=%{public}d id=%{public}d x=%{public}d y=%{public}d gx=%{public}d gy=%{public}d "
-        "t=%{public}lld down=%{public}lld press=%{public}f win=%{public}d",
+        "t=%{public}" PRId64 " down=%{public}" PRId64 " press=%{public}f win=%{public}d",
         event.action, event.id, event.displayX, event.displayY, gx, gy, event.actionTime, downTime,
         pressure, winId);
     std::ostringstream oss;
@@ -528,7 +529,7 @@ void OnAxisEventCallback(const Input_AxisEvent* axisEvent)
     }
     PublishValue(oss.str());
     OH_LOG_Print(LOG_APP, LOG_INFO, DF_LOG_DOMAIN, "EventListen",
-        "AXIS action=%{public}d x=%{public}f y=%{public}f src=%{public}d type=%{public}d t=%{public}lld "
+        "AXIS action=%{public}d x=%{public}f y=%{public}f src=%{public}d type=%{public}d t=%{public}" PRId64 " "
         "v=%{public}f",
         event.axisAction, event.displayX, event.displayY, event.sourceType, event.axisEventType,
         event.actionTime, event.axisValues.empty() ? 0.0 : event.axisValues.begin()->second);
