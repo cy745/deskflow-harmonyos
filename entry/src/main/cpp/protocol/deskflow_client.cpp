@@ -83,8 +83,29 @@ int32_t keysymToKeycode(uint32_t keysym)
         case '`':       return KEYCODE_GRAVE;            // 2056
         case '@':       return KEYCODE_AT;               // 2065
         case '+':       return KEYCODE_PLUS;             // 2066
-        case 0x002a:    return KEYCODE_STAR;             // '*' (=2010)
-        case 0x0023:    return KEYCODE_POUND;            // '#' (=2011)
+        // ---- Shift 组合符号: 服务端发"结果字符"的 keysym(协议如此),
+        // 鸿蒙注入需要基础物理键(Shift 已由 mask/syncModifiers 注入)。
+        // US 布局: ~=Shift+` !=Shift+1 @=Shift+2 #=Shift+3 $=Shift+4
+        // %=Shift+5 ^=Shift+6 &=Shift+7 *=Shift+8 (=Shift+9 )=Shift+0
+        case '~':       return KEYCODE_GRAVE;            // 2056
+        case '!':       return KEYCODE_1;                // 2001
+        case '#':       return KEYCODE_3;                // 2003
+        case '$':       return KEYCODE_4;                // 2004
+        case '%':       return KEYCODE_5;                // 2005
+        case '^':       return KEYCODE_6;                // 2006
+        case '&':       return KEYCODE_7;                // 2007
+        case '*':       return KEYCODE_8;                // 2008
+        case '(':       return KEYCODE_9;                // 2009
+        case ')':       return KEYCODE_0;                // 2000
+        case '_':       return KEYCODE_MINUS;            // Shift+-  → 2057
+        case '{':       return KEYCODE_LEFT_BRACKET;     // Shift+[  → 2059
+        case '}':       return KEYCODE_RIGHT_BRACKET;    // Shift+]  → 2060
+        case '|':       return KEYCODE_BACKSLASH;        // Shift+\  → 2061
+        case ':':       return KEYCODE_SEMICOLON;        // Shift+;  → 2062
+        case '"':       return KEYCODE_APOSTROPHE;       // Shift+'  → 2063
+        case '?':       return KEYCODE_SLASH;            // Shift+/  → 2064
+        case '<':       return KEYCODE_COMMA;            // Shift+,  → 2043
+        case '>':       return KEYCODE_PERIOD;           // Shift+.  → 2044
     }
 
     // 光标/编辑键
