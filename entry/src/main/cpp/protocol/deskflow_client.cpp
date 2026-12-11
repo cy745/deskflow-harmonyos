@@ -588,9 +588,9 @@ bool DeskflowClient::handleMessage(const std::string& key)
     if (key == "COUT") {
         m_active = false;
         // 离开屏幕：清空按钮按下状态（防止粘滞按键/按钮）
-        for (auto& [buttonId, down] : m_mouseButtonsDown) {
-            if (down) {
-                injectMouseButton(buttonId, false);
+        for (auto& entry : m_mouseButtonsDown) {
+            if (entry.second) {
+                injectMouseButton(entry.first, false);
             }
         }
         m_mouseButtonsDown.clear();
@@ -977,9 +977,9 @@ bool DeskflowClient::injectMouseMove(int32_t x, int32_t y)
     OH_Input_SetMouseEventGlobalX(ev, x);
     OH_Input_SetMouseEventGlobalY(ev, y);
     // 拖动：MOVE 事件必须携带当前按下的按钮（真实事件流如此，devecocli 抓包确认）
-    for (auto& [buttonId, down] : m_mouseButtonsDown) {
-        if (down) {
-            int32_t harmony = buttonToHarmony(buttonId);
+    for (auto& entry : m_mouseButtonsDown) {
+        if (entry.second) {
+            int32_t harmony = buttonToHarmony(entry.first);
             if (harmony >= 0) {
                 OH_Input_SetMouseEventButton(ev, harmony);
                 break;
